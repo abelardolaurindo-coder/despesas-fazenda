@@ -48,6 +48,12 @@
   #toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); background:var(--texto); color:#fff; padding:10px 16px; border-radius:20px; font-size:15px; opacity:0; transition:opacity .3s; pointer-events:none; max-width:90%; text-align:center; }
   #toast.show { opacity:.95; }
   .vazio { color:var(--cinza); text-align:center; padding:16px 0; font-size:14px; }
+  .resumo { display:flex; gap:8px; text-align:center; }
+  .resumo > div { flex:1; } .resumo small { display:block; color:var(--cinza); font-size:12px; }
+  .resumo b { display:block; font-size:18px; color:var(--verde); margin-top:2px; }
+  .resumo b.venc { color:#b3261e; }
+  .nota { font-size:12px; color:var(--cinza); margin:-4px 2px 10px; }
+  .t-venc { background:#f9dedc; color:#b3261e; } .t-hoje { background:#fbe7c6; color:#8a5300; }
   .rem { border:0; background:none; color:var(--ferrugem); font-size:13px; padding:0; margin-top:4px; }
 </style>
 </head>
@@ -59,6 +65,7 @@
 </header>
 <nav>
   <button data-aba="lancar" class="ativo">Lançar</button>
+  <button data-aba="pagar">A pagar</button>
   <button data-aba="fila">Na fila <span id="nFila"></span></button>
   <button data-aba="recentes">Planilha</button>
 </nav>
@@ -105,6 +112,9 @@
 
       <div class="total">Total: <b id="total">R$ 0,00</b></div>
 
+      <label for="venc">Vencimento (opcional: boleto, conta, compra a prazo)</label>
+      <input type="date" id="venc">
+
       <label for="obs">Observação (opcional)</label>
       <textarea id="obs" placeholder="Onde comprou, para quê, chave Pix…"></textarea>
 
@@ -117,6 +127,17 @@
     <div class="card" style="font-size:14px;color:var(--cinza)">
       Lançando como <b id="quem"></b> · <button class="rem" id="trocarNome" type="button">trocar nome</button>
     </div>
+  </section>
+
+  <section id="aba-pagar" class="oculto">
+    <div class="card resumo">
+      <div><small>Total pendente</small><b id="pTotal">–</b></div>
+      <div><small>Itens</small><b id="pQtd">–</b></div>
+      <div><small>Vencidos</small><b id="pVenc" class="venc">–</b></div>
+    </div>
+    <div id="pAtual" class="nota"></div>
+    <div class="card"><div id="listaPagar"><div class="vazio">Carregando…</div></div></div>
+    <button class="btn btn-s" id="btnPagar">Atualizar</button>
   </section>
 
   <section id="aba-fila" class="oculto">
@@ -258,7 +279,8 @@ $('form').addEventListener('submit', async ev => {
   const cat = $('categoria').value;
   if (!cat) return toast('Escolha a categoria');
   let item = { id: (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random().toString(36).slice(2)),
-    data: $('data').value || hojeISO(), categoria: cat, por: nome(), obs: $('obs').value.trim(), foto: fotoDataUrl, criado: Date.now() };
+    data: $('data').value || hojeISO(), categoria: cat, por: nome(), obs: $('obs').value.trim(), foto: fotoDataUrl,
+    venc: $('venc').value || '', criado: Date.now() };
   if (ehDiaria()) {
     const t = $('trab').value.trim(); if (!t) return toast('Informe o trabalhador');
     item.descricao = 'Diárias - ' + t; item.qtd = num($('dias').value) || 1; item.valor = num($('vDiaria').value);
@@ -270,7 +292,7 @@ $('form').addEventListener('submit', async ev => {
   if (item.valor == null) item.valor = '';
   await filaPor(item);
   $('descricao').value = ''; $('valor').value = ''; $('qtd').value = '1'; $('obs').value = '';
-  $('trab').value = ''; $('dias').value = '1'; $('vDiaria').value = ''; limparFoto(); calcTotal();
+  $('trab').value = ''; $('dias').value = '1'; $('vDiaria').value = ''; $('venc').value = ''; limparFoto(); calcTotal();
   toast(navigator.onLine ? 'Salva. Enviando…' : 'Salva no celular. Envio quando tiver internet.');
   await mostrarFila();
   sincronizar();
@@ -297,6 +319,7 @@ async function sincronizar(manual) {
   else if (erro && manual) toast('Não enviou: ' + erro);
   await mostrarFila(); marcarEstado();
   if (enviados && !$('aba-recentes').classList.contains('oculto')) carregarRecentes();
+  if (enviados && !$('aba-pagar').classList.contains('oculto')) carregarPagar();
 }
 
 async function mostrarFila() {
@@ -336,10 +359,54 @@ async function carregarRecentes() {
 }
 $('btnRec').addEventListener('click', carregarRecentes);
 
+/* ---------- A pagar (pendentes de pagamento) ---------- */
+const brParaISO = s => { const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(s || ''); return m ? `${m[3]}-${m[2]}-${m[1]}` : ''; };
+async function carregarPagar() {
+  let cache = JSON.parse(localStorage.getItem('df_pend') || 'null');
+  if (navigator.onLine && chave()) {
+    try {
+      const j = await api({ op: 'pendentes' });
+      cache = { itens: j.itens, em: Date.now() };
+      localStorage.setItem('df_pend', JSON.stringify(cache));
+    } catch (e) { if (!cache) { $('listaPagar').innerHTML = '<div class="vazio">Não consegui ler a planilha: ' + esc(e.message) + '</div>'; return; } }
+  }
+  const fila = await filaTodos();
+  const hoje = hojeISO();
+  const itens = (cache ? cache.itens : []).map(it => ({
+    descricao: it.descricao, data: it.data, por: it.por, total: it.total === '' ? null : Number(it.total),
+    vencISO: brParaISO(it.venc), venc: it.venc, fila: false
+  })).concat(fila.map(it => ({
+    descricao: it.descricao, data: isoBR(it.data), por: it.por, total: it.valor === '' ? null : it.qtd * it.valor,
+    vencISO: it.venc || '', venc: isoBR(it.venc), fila: true
+  })));
+  // vencidos e com vencimento primeiro (mais próximo antes); sem vencimento depois, pela data
+  itens.sort((a, b) => {
+    if (a.vencISO && b.vencISO) return a.vencISO.localeCompare(b.vencISO);
+    if (a.vencISO) return -1; if (b.vencISO) return 1;
+    return brParaISO(a.data).localeCompare(brParaISO(b.data));
+  });
+  const vencidos = itens.filter(i => i.vencISO && i.vencISO < hoje);
+  $('pTotal').textContent = brl(itens.reduce((s, i) => s + (i.total || 0), 0));
+  $('pQtd').textContent = itens.length;
+  $('pVenc').textContent = vencidos.length;
+  $('pAtual').textContent = cache ? (navigator.onLine ? 'Atualizado agora' : 'Sem internet: lista de ' + new Date(cache.em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })) : '';
+  $('listaPagar').innerHTML = itens.length ? itens.map(i => {
+    let tag = '<span class="tag t-pend">sem vencimento</span>';
+    if (i.vencISO) tag = i.vencISO < hoje ? `<span class="tag t-venc">vencido em ${esc(i.venc)}</span>`
+      : i.vencISO === hoje ? '<span class="tag t-hoje">vence hoje</span>' : `<span class="tag t-pend">vence ${esc(i.venc)}</span>`;
+    if (i.fila) tag += ' <span class="tag t-fila">na fila</span>';
+    return `<div class="item"><div class="d"><div>${esc(i.descricao)}</div>
+      <small>${esc(i.data)} · ${esc(i.por)}</small><br>${tag}</div>
+      <div class="v">${i.total == null ? '<small>sem valor</small>' : brl(i.total)}</div></div>`;
+  }).join('') : '<div class="vazio">Nada pendente de pagamento.</div>';
+}
+$('btnPagar').addEventListener('click', carregarPagar);
+
 /* ---------- interface geral ---------- */
 document.querySelectorAll('nav button').forEach(b => b.addEventListener('click', () => {
   document.querySelectorAll('nav button').forEach(x => x.classList.toggle('ativo', x === b));
-  ['lancar', 'fila', 'recentes'].forEach(a => $('aba-' + a).classList.toggle('oculto', a !== b.dataset.aba));
+  ['lancar', 'pagar', 'fila', 'recentes'].forEach(a => $('aba-' + a).classList.toggle('oculto', a !== b.dataset.aba));
+  if (b.dataset.aba === 'pagar') carregarPagar();
   if (b.dataset.aba === 'fila') mostrarFila();
   if (b.dataset.aba === 'recentes') carregarRecentes();
 }));
