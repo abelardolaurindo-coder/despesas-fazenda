@@ -330,6 +330,13 @@ $('form').addEventListener('submit', async ev => {
     if (item.valor == null && !confirm('Salvar sem valor? A despesa entra na planilha para conferir.')) return;
   }
   if (item.valor == null) item.valor = '';
+  // aviso de possível duplicidade (planilha recente + fila do celular)
+  if (navigator.onLine) await Promise.race([atualizarCacheRec(), new Promise(r => setTimeout(r, 4000))]);
+  const dups = await possiveisDuplicadas(item);
+  if (dups.length) {
+    const lista = dups.slice(0, 4).map(d => '• ' + d.descricao + ' - ' + brl(d.total) + ' - ' + d.data + (d.por ? ' - ' + d.por : '') + ' (' + d.onde + ')').join('\n');
+    if (!confirm('Parece que esta despesa já foi lançada:\n\n' + lista + '\n\nSalvar mesmo assim?')) { toast('Não salvei. Confira na aba Planilha.'); return; }
+  }
   await filaPor(item);
   $('descricao').value = ''; $('valor').value = ''; $('qtd').value = '1'; $('obs').value = '';
   $('trab').value = ''; $('dias').value = '1'; $('vDiaria').value = ''; $('venc').value = ''; limparFoto(); calcTotal();
@@ -337,6 +344,38 @@ $('form').addEventListener('submit', async ev => {
   await mostrarFila();
   sincronizar();
 });
+
+/* ---------- aviso de despesa duplicada ---------- */
+const PARADAS = new Set(['de', 'da', 'do', 'das', 'dos', 'compra', 'para', 'com', 'pago', 'paga', 'conferir']);
+const normTxt = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  .replace(/diarias?\s*-\s*/g, ' ').replace(/[^a-z0-9]+/g, ' ');
+const palavras = s => normTxt(s).split(' ').filter(w => w.length >= 3 && !PARADAS.has(w));
+function parecidas(a, b) {
+  const A = palavras(a), B = palavras(b);
+  if (!A.length || !B.length) return false;
+  return A.some(w => B.some(x => x === w || (Math.min(w.length, x.length) >= 4 && (x.startsWith(w) || w.startsWith(x)))));
+}
+const diasEntre = (isoA, isoB) => Math.abs((new Date(isoA) - new Date(isoB)) / 86400000);
+async function atualizarCacheRec() {
+  if (!navigator.onLine || !chave()) return;
+  try {
+    const j = await api({ op: 'recentes', n: 150 });
+    localStorage.setItem('df_rec', JSON.stringify({ itens: j.itens, em: Date.now() }));
+  } catch (e) { /* usa o que estiver guardado */ }
+}
+async function possiveisDuplicadas(item) {
+  if (item.valor === '' || item.valor == null) return [];
+  const total = (Number(item.qtd) || 0) * Number(item.valor);
+  const cache = JSON.parse(localStorage.getItem('df_rec') || 'null');
+  const daPlanilha = (cache ? cache.itens : [])
+    .filter(r => Number(r.qtd) !== 0 && r.total !== '')
+    .map(r => ({ descricao: r.descricao, total: Number(r.total), iso: brParaISO(r.data), data: r.data, por: r.por,
+      onde: r.status === 'Pago' ? 'na planilha, paga' : 'na planilha' }));
+  const daFila = (await filaTodos()).filter(f => f.tipo !== 'edicao' && f.id !== item.id && f.valor !== '')
+    .map(f => ({ descricao: f.descricao, total: f.qtd * f.valor, iso: f.data, data: isoBR(f.data), por: f.por, onde: 'na fila deste celular' }));
+  return daPlanilha.concat(daFila).filter(d =>
+    d.iso && Math.abs(d.total - total) < 0.005 && diasEntre(d.iso, item.data) <= 3 && parecidas(d.descricao, item.descricao));
+}
 
 /* ---------- sincronização ---------- */
 let sincronizando = false;
@@ -573,7 +612,7 @@ $('salvarChave').addEventListener('click', () => {
   localStorage.setItem('df_chave', k); location.reload();
 });
 
-window.addEventListener('online', () => { marcarEstado(); atualizarConfig(); sincronizar(); mostrarFila(); });
+window.addEventListener('online', () => { marcarEstado(); atualizarConfig(); atualizarCacheRec(); sincronizar(); mostrarFila(); });
 window.addEventListener('offline', () => { marcarEstado(); mostrarFila(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) sincronizar(); });
 setInterval(() => sincronizar(), 60000);
@@ -588,6 +627,7 @@ setInterval(() => sincronizar(), 60000);
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   await mostrarFila();
   atualizarConfig();
+  atualizarCacheRec();
   sincronizar();
 })();
 </script>
