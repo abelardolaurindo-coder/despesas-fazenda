@@ -1,5 +1,5 @@
 // Guarda a tela do app no celular para abrir sem internet.
-const CACHE = 'despesas-fazenda-v2';
+const CACHE = 'despesas-fazenda-v3';
 const ARQUIVOS = ['./', './index.html', './manifest.webmanifest', './icone-180.png', './icone-192.png', './icone-512.png'];
 
 self.addEventListener('install', e => {

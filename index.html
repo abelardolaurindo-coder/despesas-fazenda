@@ -48,6 +48,10 @@
   #toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); background:var(--texto); color:#fff; padding:10px 16px; border-radius:20px; font-size:15px; opacity:0; transition:opacity .3s; pointer-events:none; max-width:90%; text-align:center; }
   #toast.show { opacity:.95; }
   .vazio { color:var(--cinza); text-align:center; padding:16px 0; font-size:14px; }
+  .modal { position:fixed; inset:0; background:rgba(20,25,18,.55); z-index:20; overflow-y:auto; padding:20px 12px; }
+  .folha { max-width:520px; margin:0 auto; }
+  .folha h2 { margin:0 0 4px; font-size:18px; color:var(--verde); }
+  .ed { border:1px solid var(--verde); background:#fff; color:var(--verde); border-radius:14px; font-size:13px; padding:3px 10px; margin-top:6px; }
   .resumo { display:flex; gap:8px; text-align:center; }
   .resumo > div { flex:1; } .resumo small { display:block; color:var(--cinza); font-size:12px; }
   .resumo b { display:block; font-size:18px; color:var(--verde); margin-top:2px; }
@@ -151,6 +155,25 @@
     <button class="btn btn-s" id="btnRec">Atualizar</button>
   </section>
 </main>
+<div id="editor" class="modal oculto">
+  <form id="eForm" class="card folha" autocomplete="off">
+    <h2>Editar despesa</h2>
+    <div id="eStatus" class="nota"></div>
+    <label for="eData">Data</label><input type="date" id="eData" required>
+    <label for="eDesc">Descrição</label><input id="eDesc" required>
+    <label for="eCat">Categoria</label><select id="eCat"></select>
+    <div class="linha2">
+      <div><label for="eQtd">Quantidade / dias</label><input id="eQtd" type="number" inputmode="decimal" min="0" step="any"></div>
+      <div><label for="eValor">Valor unitário (R$)</label><input id="eValor" type="number" inputmode="decimal" min="0" step="0.01" placeholder="sem valor"></div>
+    </div>
+    <div class="total">Total: <b id="eTotal">R$ 0,00</b></div>
+    <label for="eVenc">Vencimento</label><input type="date" id="eVenc">
+    <label for="eObs">Motivo da edição (opcional)</label><input id="eObs" placeholder="Ex.: valor errado, eram 3 dias">
+    <div class="nota" style="margin-top:8px">Quantidade 0 cancela a despesa. A edição fica registrada na planilha (coluna Mensagem original).</div>
+    <button class="btn btn-p" type="submit">Salvar edição</button>
+    <button class="btn btn-s" type="button" id="eCancelar">Cancelar</button>
+  </form>
+</div>
 <div id="toast"></div>
 
 <script>
@@ -308,6 +331,12 @@ async function sincronizar(manual) {
   let enviados = 0, erro = '';
   try {
     for (const it of fila.sort((a, b) => a.criado - b.criado)) {
+      if (it.tipo === 'edicao') {
+        const j = await api(null, { op: 'editar', r: it.r, id: it.idPlan, desc0: it.desc0, campos: it.campos, por: it.por, obs: it.obs });
+        await filaDel(it.id); enviados++;
+        if (j.aplicado === false) toast(j.motivo || 'Edição não aplicada');
+        continue;
+      }
       const { criado, ...envio } = it;
       const j = await api(null, { op: 'enviar', itens: [envio] });
       if (j.gravados.includes(it.id)) { await filaDel(it.id); enviados++; }
@@ -315,7 +344,7 @@ async function sincronizar(manual) {
   } catch (e) { erro = e.message || String(e); }
   sincronizando = false;
   localStorage.setItem('df_ultErro', erro);
-  if (enviados) toast(enviados === 1 ? '1 despesa enviada para a planilha' : enviados + ' despesas enviadas para a planilha');
+  if (enviados) toast(enviados === 1 ? '1 item enviado para a planilha' : enviados + ' itens enviados para a planilha');
   else if (erro && manual) toast('Não enviou: ' + erro);
   await mostrarFila(); marcarEstado();
   if (enviados && !$('aba-recentes').classList.contains('oculto')) carregarRecentes();
@@ -331,14 +360,14 @@ async function mostrarFila() {
     (navigator.onLine ? 'Enviando para a planilha…' : 'Sem internet. As despesas ficam guardadas aqui e são enviadas quando o sinal voltar.'));
   $('listaFila').innerHTML = f.length ? f.map(it => `
     <div class="item"><div class="d"><div>${esc(it.descricao)}</div>
-      <small>${isoBR(it.data)} · ${esc(it.categoria)}${it.foto ? ' · com foto' : ''}</small><br>
-      <span class="tag t-fila">na fila</span> <button class="rem" data-rem="${it.id}">excluir</button></div>
-      <div class="v">${it.valor === '' ? '<small>sem valor</small>' : brl(it.qtd * it.valor)}</div></div>`).join('')
+      <small>${it.tipo === 'edicao' ? 'edição de despesa já lançada' : isoBR(it.data) + ' · ' + esc(it.categoria) + (it.foto ? ' · com foto' : '')}</small><br>
+      <span class="tag t-fila">${it.tipo === 'edicao' ? 'edição na fila' : 'na fila'}</span> <button class="rem" data-rem="${it.id}">excluir</button></div>
+      <div class="v">${it.tipo === 'edicao' ? '' : it.valor === '' ? '<small>sem valor</small>' : brl(it.qtd * it.valor)}</div></div>`).join('')
     : '<div class="vazio">Tudo enviado. Nenhuma despesa esperando.</div>';
 }
 $('listaFila').addEventListener('click', async ev => {
   const id = ev.target.dataset && ev.target.dataset.rem; if (!id) return;
-  if (!confirm('Excluir esta despesa da fila? Ela ainda não foi para a planilha.')) return;
+  if (!confirm('Excluir este item da fila? Ele ainda não foi para a planilha.')) return;
   await filaDel(id); mostrarFila();
 });
 $('btnSinc').addEventListener('click', () => sincronizar(true));
@@ -347,12 +376,14 @@ async function carregarRecentes() {
   if (!navigator.onLine) { $('listaRec').innerHTML = '<div class="vazio">Sem internet. A lista da planilha aparece quando o sinal voltar.</div>'; return; }
   $('listaRec').innerHTML = '<div class="vazio">Carregando…</div>';
   try {
-    const j = await api({ op: 'recentes', n: 40 });
+    const j = await api({ op: 'recentes', n: 80 });
     $('listaRec').innerHTML = j.itens.length ? j.itens.map(it => {
       const pago = it.status === 'Pago';
       return `<div class="item"><div class="d"><div>${esc(it.descricao)}</div>
         <small>${esc(it.data)} · ${esc(it.por)}</small><br>
-        <span class="tag ${pago ? 't-pago' : 't-pend'}">${pago ? 'Pago ' + esc(it.pago) : 'Pendente'}</span></div>
+        <span class="tag ${pago ? 't-pago' : 't-pend'}">${pago ? 'Pago ' + esc(it.pago) : 'Pendente'}</span>
+        ${it.venc ? `<span class="tag t-pend">venc. ${esc(it.venc)}</span>` : ''}
+        ${botaoEditar(it)}</div>
         <div class="v">${it.total === '' ? '<small>sem valor</small>' : brl(it.total)}</div></div>`;
     }).join('') : '<div class="vazio">Planilha vazia.</div>';
   } catch (e) { $('listaRec').innerHTML = '<div class="vazio">Não consegui ler a planilha: ' + esc(e.message) + '</div>'; }
@@ -374,8 +405,8 @@ async function carregarPagar() {
   const hoje = hojeISO();
   const itens = (cache ? cache.itens : []).map(it => ({
     descricao: it.descricao, data: it.data, por: it.por, total: it.total === '' ? null : Number(it.total),
-    vencISO: brParaISO(it.venc), venc: it.venc, fila: false
-  })).concat(fila.map(it => ({
+    vencISO: brParaISO(it.venc), venc: it.venc, fila: false, orig: it
+  })).concat(fila.filter(it => it.tipo !== 'edicao').map(it => ({
     descricao: it.descricao, data: isoBR(it.data), por: it.por, total: it.valor === '' ? null : it.qtd * it.valor,
     vencISO: it.venc || '', venc: isoBR(it.venc), fila: true
   })));
@@ -396,11 +427,69 @@ async function carregarPagar() {
       : i.vencISO === hoje ? '<span class="tag t-hoje">vence hoje</span>' : `<span class="tag t-pend">vence ${esc(i.venc)}</span>`;
     if (i.fila) tag += ' <span class="tag t-fila">na fila</span>';
     return `<div class="item"><div class="d"><div>${esc(i.descricao)}</div>
-      <small>${esc(i.data)} · ${esc(i.por)}</small><br>${tag}</div>
+      <small>${esc(i.data)} · ${esc(i.por)}</small><br>${tag} ${i.orig ? botaoEditar(i.orig) : ''}</div>
       <div class="v">${i.total == null ? '<small>sem valor</small>' : brl(i.total)}</div></div>`;
   }).join('') : '<div class="vazio">Nada pendente de pagamento.</div>';
 }
 $('btnPagar').addEventListener('click', carregarPagar);
+
+/* ---------- edição de despesa já lançada (paga ou pendente) ---------- */
+const emEdicao = {};
+let editando = null;
+function botaoEditar(it) {
+  const k = 'k' + it.r + '_' + Math.random().toString(36).slice(2, 7);
+  emEdicao[k] = it;
+  return `<button class="ed" type="button" data-ed="${k}">editar</button>`;
+}
+document.addEventListener('click', ev => {
+  const k = ev.target && ev.target.dataset && ev.target.dataset.ed;
+  if (k && emEdicao[k]) abrirEditor(emEdicao[k]);
+});
+function abrirEditor(it) {
+  editando = it;
+  $('eCat').innerHTML = cfg.categorias.concat(cfg.categorias.includes(it.categoria) ? [] : [it.categoria])
+    .map(c => `<option${c === it.categoria ? ' selected' : ''}>${esc(c)}</option>`).join('');
+  $('eData').value = brParaISO(it.data);
+  $('eDesc').value = it.descricao;
+  $('eQtd').value = it.qtd === '' ? '' : it.qtd;
+  $('eValor').value = it.unit === '' ? '' : Number(it.unit);
+  $('eVenc').value = brParaISO(it.venc);
+  $('eObs').value = '';
+  $('eStatus').textContent = it.status === 'Pago'
+    ? 'Esta despesa já está PAGA (' + it.pago + '). Você pode corrigir os dados; o status não muda.'
+    : 'Despesa pendente de pagamento.';
+  calcETotal();
+  $('editor').classList.remove('oculto');
+}
+function calcETotal() { $('eTotal').textContent = brl((num($('eQtd').value) || 0) * (num($('eValor').value) || 0)); }
+['eQtd', 'eValor'].forEach(id => $(id).addEventListener('input', calcETotal));
+$('eCancelar').addEventListener('click', () => { $('editor').classList.add('oculto'); editando = null; });
+$('eForm').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  if (!editando) return;
+  const it = editando;
+  const campos = {
+    data: $('eData').value, descricao: $('eDesc').value.trim(), categoria: $('eCat').value,
+    qtd: num($('eQtd').value), valor: num($('eValor').value) == null ? '' : num($('eValor').value), venc: $('eVenc').value || ''
+  };
+  if (!campos.descricao) return toast('Informe a descrição');
+  if (campos.qtd == null) return toast('Informe a quantidade (0 cancela)');
+  const mudou = campos.data !== brParaISO(it.data) || campos.descricao !== it.descricao || campos.categoria !== it.categoria ||
+    Number(campos.qtd) !== Number(it.qtd) || String(campos.valor) !== String(it.unit === '' ? '' : Number(it.unit)) ||
+    campos.venc !== brParaISO(it.venc);
+  const obs = $('eObs').value.trim();
+  if (!mudou && !obs) { toast('Nada foi alterado'); return; }
+  if (it.status === 'Pago' && !confirm('Esta despesa já foi paga. Salvar a edição mesmo assim?')) return;
+  // uma edição por linha na fila: a nova substitui a anterior ainda não enviada
+  await filaPor({ id: 'ed:' + it.r + ':' + it.id + ':' + it.descricao, tipo: 'edicao', r: it.r, idPlan: it.id, desc0: it.descricao,
+    campos, por: nome(), obs, descricao: 'Edição: ' + campos.descricao, criado: Date.now() });
+  $('editor').classList.add('oculto'); editando = null;
+  toast(navigator.onLine ? 'Edição salva. Enviando…' : 'Edição guardada. Envio quando tiver internet.');
+  await mostrarFila();
+  await sincronizar();
+  if (!$('aba-recentes').classList.contains('oculto')) carregarRecentes();
+  if (!$('aba-pagar').classList.contains('oculto')) carregarPagar();
+});
 
 /* ---------- interface geral ---------- */
 document.querySelectorAll('nav button').forEach(b => b.addEventListener('click', () => {
