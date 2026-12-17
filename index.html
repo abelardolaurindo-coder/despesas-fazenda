@@ -299,6 +299,7 @@ function reduzirImagem(arq, max, q) {
 
 $('form').addEventListener('submit', async ev => {
   ev.preventDefault();
+  if (!nome()) { pedirNome(); return toast('Digite seu nome primeiro'); }
   const cat = $('categoria').value;
   if (!cat) return toast('Escolha a categoria');
   let item = { id: (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random().toString(36).slice(2)),
